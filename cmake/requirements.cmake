@@ -17,8 +17,24 @@ function(_basalt_requirement_failed)
   message(FATAL_ERROR "basalt: ${_text}")
 endfunction()
 
-# BASALT_CUDA_MIN: major.minor of release.yml's CUDA_VERSION.
+# BASALT_CUDA_MIN: major.minor of release.yml's CUDA_VERSION. BASALT_CUDA_MIN_OVERRIDE lowers that floor for a platform
+# whose driver stack cannot carry the release CUDA: the Jetson Orin port (sm_87, L4T R36.x / driver r540) stops at
+# CUDA 12.6, because CUDA 13 needs the R580 driver branch and NVIDIA ships no forward-compat path for Tegra. A
+# lowered floor is reported on every configure so a build cannot quietly drift onto an unsupported toolchain.
 function(_basalt_cuda_min)
+  if(BASALT_CUDA_MIN_OVERRIDE)
+    set(_yml "${_basalt_release_yml}")
+    file(STRINGS "${_yml}" _line REGEX "^  CUDA_VERSION: \"[0-9]+\\.[0-9]+")
+    if(_line MATCHES "\"([0-9]+\\.[0-9]+)")
+      set(_release_cuda "${CMAKE_MATCH_1}")
+      if(BASALT_CUDA_MIN_OVERRIDE VERSION_LESS _release_cuda)
+        string(REGEX REPLACE "^([0-9]+)\..*$" "\\1" _override_major "${BASALT_CUDA_MIN_OVERRIDE}")
+        message(WARNING "basalt: CUDA floor lowered to ${BASALT_CUDA_MIN_OVERRIDE}; the release archives use ${_release_cuda}. Unsupported by upstream: cuBLAS resolves as libcublas.so.${_override_major}, which is what this machine has.")
+      endif()
+    endif()
+    set(BASALT_CUDA_MIN "${BASALT_CUDA_MIN_OVERRIDE}" PARENT_SCOPE)
+    return()
+  endif()
   set(_yml "${_basalt_release_yml}")
   file(STRINGS "${_yml}" _line REGEX "^  CUDA_VERSION: \"[0-9]+\\.[0-9]+")
   if(NOT _line MATCHES "\"([0-9]+\\.[0-9]+)")

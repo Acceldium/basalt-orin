@@ -85,13 +85,28 @@ namespace {
 // Separate backing allocations avoid the driver's single-allocation limit while preserving one address range.
 constexpr uint64_t kHostPieceBytes = 2ull << 30;
 
+// Whether the driver can back VMM ranges on a host NUMA node for `cu`. CUDA 12.6 - the newest toolkit Jetson L4T
+// R36.x carries, and the ceiling on Orin since CUDA 13 needs the R580 driver branch, which NVIDIA does not ship for
+// Tegra - has no CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED: the attribute arrived with CUDA
+// 12.8. There the answer is "no", and host pieces come from ordinary pinned memory instead - which is what a
+// single-card integrated SoC with one shared memory pool wants anyway.
+bool host_numa_vmm_supported(CUdevice cu) {
+#if CUDART_VERSION >= 12080
+    int supported = 0;
+    return fns().attribute(&supported, CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED, cu) == CUDA_SUCCESS &&
+           supported != 0;
+#else
+    (void) cu;
+    return false;
+#endif
+}
+
 bool host_prop(CUmemAllocationProp& prop, size_t& g) {
     const Fns& v = fns();
-    int dev = 0, supported = 0, node = -1;
+    int dev = 0, node = -1;
     CUdevice cu;
     if (!v.ok || cudaGetDevice(&dev) != cudaSuccess || v.device_get(&cu, dev) != CUDA_SUCCESS ||
-        v.attribute(&supported, CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED, cu) != CUDA_SUCCESS ||
-        !supported || v.attribute(&node, CU_DEVICE_ATTRIBUTE_HOST_NUMA_ID, cu) != CUDA_SUCCESS) return false;
+        !host_numa_vmm_supported(cu) || v.attribute(&node, CU_DEVICE_ATTRIBUTE_HOST_NUMA_ID, cu) != CUDA_SUCCESS) return false;
     prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
     prop.location = {CU_MEM_LOCATION_TYPE_HOST_NUMA, node < 0 ? 0 : node};
     return v.granularity(&g, &prop, CU_MEM_ALLOC_GRANULARITY_MINIMUM) == CUDA_SUCCESS && g;
@@ -107,10 +122,7 @@ uint64_t host_granularity() {
 bool host_mappable(int dev) {
     const Fns& v = fns();
     CUdevice cu = 0;
-    int can = 0;
-    return v.ok && v.device_get(&cu, dev) == CUDA_SUCCESS &&
-           v.attribute(&can, CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED, cu) == CUDA_SUCCESS &&
-           can != 0;
+    return v.ok && v.device_get(&cu, dev) == CUDA_SUCCESS && host_numa_vmm_supported(cu);
 }
 
 namespace {

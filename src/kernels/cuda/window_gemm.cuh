@@ -495,9 +495,21 @@ __global__ void __launch_bounds__(Cfg<F, RS, NM, CH, ST>::kThreads * CS / MW, 1)
                     }
             // The first barrier hands the slice to the ticket writer. Device-scope release publishes it,
             // and the last ticket acquires every preceding slice before the second barrier.
+#if CUDART_VERSION < 13000
+            // CUDA 12 has no device-scope atomic carrying an acq_rel order (that arrived with CUDA 13's atomics), so
+            // every thread that wrote part of this slice releases it device-wide before the barrier instead, and the
+            // winning thread below acquires the slices the other blocks published before it.
+            __threadfence();
+#endif
             __syncthreads();
-            if (threadIdx.x == 0)
+            if (threadIdx.x == 0) {
+#if CUDART_VERSION >= 13000
                 last = __nv_atomic_fetch_add(gtick + tile, 1, __NV_ATOMIC_ACQ_REL, __NV_THREAD_SCOPE_DEVICE) == ks - 1;
+#else
+                last = atomicAdd(gtick + tile, 1) == ks - 1;
+                if (last) __threadfence();
+#endif
+            }
             __syncthreads();
             final_block = last;
             if (final_block) {

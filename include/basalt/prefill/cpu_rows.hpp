@@ -41,10 +41,20 @@ inline cudaError_t copy_cpu_inputs(float* host, const float* x, size_t width, co
         src[runs] = x + (size_t) tokens[first] * width;
         bytes[runs++] = (i - first) * width * sizeof(float);
     }
+#if CUDART_VERSION >= 13000
     cudaMemcpyAttributes attr{};
     attr.srcAccessOrder = cudaMemcpySrcAccessOrderStream;
     size_t first = 0;
     return cudaMemcpyBatchAsync(dst.data(), src.data(), bytes.data(), runs, &attr, &first, 1, stream);
+#else
+    // No batched copy below CUDA 13 (CUDA 12.6 is the ceiling on Jetson L4T R36.x): one copy per run, which is the
+    // fallback the callers already take when the batched path is unavailable.
+    for (size_t r = 0; r < runs; ++r) {
+        const cudaError_t e = cudaMemcpyAsync(dst[r], src[r], bytes[r], cudaMemcpyDeviceToHost, stream);
+        if (e != cudaSuccess) return e;
+    }
+    return cudaSuccess;
+#endif
 }
 
 }  // namespace basalt::prefill
