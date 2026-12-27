@@ -21,3 +21,8 @@ tools/convert/fp4q_cuda.exp
 tools/convert/fp4q_cuda.lib
 
 .env
+
+# runtime state for the jetson launchers in tools/jetson (pid file, server logs, local config)
+/run/
+/basalt_jetson.json
+/basalt_jetson.totals.*.json
